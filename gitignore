@@ -1,0 +1,12 @@
+# Python bytecode. Regenerated every time the test suites run, so it will
+# reappear and try to follow you into a commit.
+__pycache__/
+*.py[cod]
+
+# MSRC release files. Tens of megabytes each, and they belong to Microsoft.
+*.xml
+
+# Generated reports.
+*-report.md
+*-report.json
+report.md
