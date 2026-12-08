@@ -1,7 +1,6 @@
 # Coping With Patch Tuesday
 
-Version 4.1.1 — December 2026
-
+Version 4.1.1 — Released: December 08, 2026
 
 
 The recent explosion in vulnerability disclosures driven by LLM
