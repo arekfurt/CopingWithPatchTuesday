@@ -51,7 +51,9 @@ Then send this:
 > report yourself.
 >
 > I will attach the MSRC CVRF XML separately. Follow the skill's
-> verification step before any analysis.
+> verification step before any analysis, and pass `--expect YYYY-Mon` for
+> the month I tell you I downloaded, so that the run fails outright if the
+> document turns out to be a different month.
 >
 > Adapt file paths and the way you invoke Python to suit your environment.
 > Do not change the methodology.
@@ -94,15 +96,33 @@ you are looking at.
 
 The first command should always be:
 
-    python3 parse_cvrf.py <file> --verify
+    python3 parse_cvrf.py <file> --verify --expect 2026-Dec
+
+Substitute the month you actually downloaded, in `YYYY-Mon` form with the
+English three-letter month — `2026-Dec`, `2027-Jan`.
 
 It prints what the document says it is — month, revision number, release
-date, entry count — and exits. Read it. If the month is not the one you
-wanted, nothing further is worth running.
+date, entry count — and exits. Read it.
+
+**Do not leave `--expect` off.** Without it, `--verify` tells you what the
+document claims to be, and it is up to you to notice if that is not the
+month you wanted. With it, the script compares the document's own month
+against the one you named and fails if they differ. This matters on this
+route in particular: you are handing a file to an assistant that may have
+fetched it, renamed it, or picked the wrong link, and a wrong-month document
+produces a clean-looking report full of the wrong numbers rather than an
+error. A report that quietly describes a different month is worse than no
+report.
 
 `--verify` prints `VERIFICATION FAILED` to standard error and exits non-zero
 when the document does not check out. If that appears, stop. A report
 generated from a document that failed verification is not a report.
+
+What `--expect` does **not** do: it checks which month the document claims
+to be. It does not check that the document is genuine, unmodified, or
+actually from Microsoft. Nothing in this package does. If provenance
+matters to you, download the file yourself from Microsoft rather than
+accepting one an assistant fetched.
 
 ---
 
@@ -138,6 +158,10 @@ Each takes the same XML and writes to `--out` the same way:
 | `parse_cvrf.py FILE --triage` | every record by category, with the selections |
 | `parse_cvrf.py FILE --verify` | what the document says it is, then exit |
 
+Add `--expect YYYY-Mon` to any of them, not just `--verify`: the check runs
+before the report is produced, so a wrong-month document stops the run
+instead of yielding a plausible report about the wrong release.
+
 Read `--methodology` at least once. The selections are opinionated, several
 rest on curated lists of the author's own judgement, and that document is
 where the limits are stated.
@@ -158,6 +182,13 @@ where the limits are stated.
 - **A fresh conversation starts over.** The archive is attached to one
   conversation, not to your account.
 - **Upload size may defeat you.** See Step 2.
+- **You may not be holding the document you think you are.** If the
+  assistant fetched the XML for you, you did not choose the link and cannot
+  see what it chose. Always pass `--expect YYYY-Mon`, which makes the
+  script fail rather than report on the wrong month. Note the limit of
+  that check: it confirms which month the document claims to be, not that
+  the document is authentic or unaltered. No part of this package verifies
+  provenance.
 - **The failure mode is a plausible imitation.** The risk is not an error
   message, it is a well-written report that the script did not produce. If
   you did not see the script run, you do not have a report. Ask to see the
@@ -169,8 +200,8 @@ where the limits are stated.
 
 No AI involved, and the most reliable route:
 
-    python3 parse_cvrf.py 2026-Dec.xml --verify
-    python3 parse_cvrf.py 2026-Dec.xml --out report.md
+    python3 parse_cvrf.py 2026-Dec.xml --verify --expect 2026-Dec
+    python3 parse_cvrf.py 2026-Dec.xml --expect 2026-Dec --out report.md
 
 Standard library only, Python 3.8 or newer, no installation, no network
 access, Windows, macOS and Linux alike. The six modes above are the whole

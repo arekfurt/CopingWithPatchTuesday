@@ -131,9 +131,20 @@ GOLDEN = {
     "identity_wide": 12,
     "signature": 3,
     "credential": 3,
+    # 4.1.2: new Deep Dive category. September holds exactly one qualifying
+    # entry, CVE-2026-65669 (SQL Server, 9.6, CWE-74) -- selected by the
+    # text arm, not the CWE arm, which is the arm September happens to
+    # exercise. The CWE arm is covered synthetically in make_v4_fixtures.
+    "injection": 1,
     # 4.1: 38 -> 47. Downstream of zero_click_wide.
     # 4.1.1: 47 -> 48. Downstream of identity_wide.
-    "full_union_distinct": 48,
+    # 4.1.2: 48 -> 49. The new injection category contributes
+    # CVE-2026-65669, which appears in no other full-report category, so the
+    # distinct count rises by exactly one. The edge-exposure terms added in
+    # 4.1.2 (".NET Framework", "ASP.NET") change nothing here: September's
+    # zero-click counts are identical before and after, which is why no
+    # other pin in this file moved.
+    "full_union_distinct": 49,
 
     # pools and components
     "pool_a_entries": 270,
@@ -164,7 +175,7 @@ GOLDEN = {
 # raise an asterisk.
 GOLDEN_ASTERISKED = {"CVE-2026-47297", "CVE-2026-69525"}
 
-# 27 pinned counts, each its own check, plus 7 structural properties.
+# 28 pinned counts, each its own check, plus 7 structural properties.
 # Asserted, so a check deleted or short-circuited in a future edit cannot
 # pass unnoticed. Update this deliberately, never to make a run go green.
 EXPECTED_CHECKS = len(GOLDEN) + 7
@@ -221,6 +232,7 @@ def measure(path):
         "identity_wide": len(wide["identity"]),
         "signature": len(wide.get("signature", [])),
         "credential": len(wide.get("credential", [])),
+        "injection": len(wide.get("injection", [])),
         "full_union_distinct": len(fu),
         "pool_a_entries": len(pa),
         "pool_a_components": len({r["component"] for r in pa}),

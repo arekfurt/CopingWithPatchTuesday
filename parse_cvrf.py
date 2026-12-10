@@ -1,5 +1,5 @@
 """
-parse_cvrf.py 4.1 -- read one Microsoft CVRF (Common Vulnerability Reporting
+parse_cvrf.py 4.1.2 -- read one Microsoft CVRF (Common Vulnerability Reporting
 Framework) security update document and emit a finished report from it.
 
 Standard library only. Python 3.8+.
@@ -64,7 +64,7 @@ NS = {
     "prod": "http://www.icasi.org/CVRF/schema/prod/1.1",
 }
 
-VERSION = "4.1.1"
+VERSION = "4.1.2"
 CWE_SET_VERSION = "2026-09-11"
 REPO_URL = "https://github.com/arekfurt/CopingWithPatchTuesday"
 
@@ -107,6 +107,13 @@ GATES = {
     "initial_report_cut": None,
     # Certificate / key / signature screen: proximity window in characters.
     "signature_window": 120,
+    # Code Injection at High Severity (Deep Dive only, added 4.1.2). The
+    # floor is high on purpose: the selection is a union of a text match and
+    # a CWE-family match, either of which alone is loose, so the score is
+    # what keeps the category small enough to read. Measured over the five
+    # documents available at the time of writing (Jul, Sep r310, Oct, Nov,
+    # Dec 2026) this floor yields two entries in total.
+    "injection_floor": 9.0,
 }
 
 # calendar.month_abbr follows LC_TIME. The URL slug must be English.
@@ -205,6 +212,51 @@ CONCURRENCY_CWES = {
     "CWE-820", "CWE-821", "CWE-828", "CWE-831", "CWE-832", "CWE-833",
     "CWE-1223",
 }
+
+# The code-injection weakness family, added 4.1.2. Used ONLY by the Deep
+# Dive's "Code Injection at High Severity" selection; it takes no part in
+# the vulnerability-type split above, so an entry here is still classified
+# TYPE_COMMON exactly as before.
+#
+# What unites these: the attacker's input becomes something the target
+# itself then executes -- source compiled at runtime, a command handed to a
+# shell, an expression evaluated, a template rendered. That is the property
+# that makes this family worth a heading of its own, because historically it
+# is the class most often turned into unauthenticated mass exploitation
+# quickly, and a single successful request is usually full code execution
+# rather than a step toward it.
+#
+# Deliberately NOT here: CWE-89 (SQL injection), which is injection into a
+# query language rather than into executed code and which Microsoft assigns
+# in volume to SQL Server privilege escalations; CWE-79 (cross-site
+# scripting), which executes in a visitor's browser rather than on the
+# server; CWE-502 (deserialization of untrusted data) and CWE-74 (the
+# injection pillar), both of which are adjacent but broad enough to pull in
+# most of the SharePoint volume every month. The text arm of the selection
+# still catches any of those whose record calls itself injection, so the
+# narrow list here is a floor on what qualifies, not a ceiling.
+INJECTION_CWES = {
+    "CWE-77",    # Improper Neutralization of Special Elements used in a
+                 # Command ("Command Injection")
+    "CWE-78",    # Improper Neutralization of Special Elements used in an OS
+                 # Command ("OS Command Injection")
+    "CWE-88",    # Improper Neutralization of Argument Delimiters in a
+                 # Command ("Argument Injection")
+    "CWE-94",    # Improper Control of Generation of Code ("Code Injection")
+    "CWE-95",    # Improper Neutralization of Directives in Dynamically
+                 # Evaluated Code ("Eval Injection")
+    "CWE-917",   # Improper Neutralization of Special Elements used in an
+                 # Expression Language Statement ("Expression Language
+                 # Injection")
+    "CWE-1336",  # Improper Neutralization of Special Elements Used in a
+                 # Template Engine
+}
+
+# The text arm. Boundary-anchored on letters for the same reason the curated
+# component lists are: an unbounded substring would match "injections" and
+# any future compound, and a term that can never match is worse than no
+# term at all. Matched against title, description and every FAQ answer.
+INJECTION_TEXT_RE = re.compile(r"(?<![A-Za-z])injection(?![A-Za-z])", re.I)
 
 TYPE_COMMON = "more commonly exploited"
 TYPE_MEMORY = "memory or concurrency safety"
@@ -1298,6 +1350,34 @@ EDGE_EXPOSURE = [
     # and ODBC client drivers and SQL Server Management Studio. Adding
     # untested family terms is how that happened.
     "Azure Front Door",
+
+    # Added in 4.1.2 after CVE-2026-142748 ("NemesIIS") -- a 9.8 CWE-94 code
+    # injection in the ASP.NET runtime compilation pipeline, unauthenticated
+    # and requiring no user interaction, added to CISA KEV the day after
+    # release -- satisfied every numeric condition of the zero-click gate
+    # and was excluded only because Microsoft tagged the component ".NET
+    # Framework", which was on no list here.
+    #
+    # The bare term ".NET" was considered and rejected: across the five
+    # documents available at the time of writing it admits nine entries,
+    # only one of them Critical, which is the low-importance volume that
+    # kept .NET off this list in the first place. ".NET Framework" admits
+    # two across the same five documents, one of which is CVE-2026-142748.
+    # That distinction -- the specific framework tag rather than the family
+    # prefix -- is the whole reason these terms are now here.
+    #
+    # Measured cost of both terms together against the shipped 4.1.1 gates:
+    # four added entries to the narrow zero-click selection and three to the
+    # wide one, across Jul, Sep r310, Oct, Nov and Dec 2026.
+    #
+    # Note what "ASP.NET" actually reaches: the only component tags either
+    # term matches in those documents are ".NET Framework" and "ASP.NET
+    # Core". ASP.NET Core is NOT affected by CVE-2026-142748 -- it is here
+    # on its own merits as a web framework that terminates Internet traffic,
+    # and the entries it admits are HTTP request smuggling and password
+    # recovery weaknesses. The term that catches NemesIIS is ".NET
+    # Framework".
+    ".NET Framework", "ASP.NET",
 ]
 
 # Client-side tags that would otherwise match a term above. A client
@@ -1835,6 +1915,56 @@ def credential_leakage(body):
     return sorted(
         [r for r in body
          if "Information Disclosure" in r["impacts"] and credential_leak(r)],
+        key=lambda r: (-(r["base_score"] or 0), r["component"] or ""))
+
+
+def code_injection_high(body):
+    """Code-injection-class entries at or above GATES["injection_floor"].
+
+    New in 4.1.2, Deep Dive only. The selection is a union of two arms, so
+    an entry qualifies if EITHER is true and the score condition holds:
+
+      text  -- the word "injection" appears in the entry's title,
+               description or any FAQ answer. This catches entries whose
+               record describes the defect as injection whatever CWE
+               Microsoft assigned, which matters because the CWE field is
+               the part of Microsoft's data most often reassigned in a later
+               revision.
+      CWE   -- the CWE is in INJECTION_CWES. This catches entries whose
+               prose never uses the word, which is common where the
+               description is a single templated sentence.
+
+    Why this exists at all. CVE-2026-142748 ("NemesIIS") was a 9.8
+    unauthenticated code injection under IIS that reached neither zero-click
+    arm in 4.1.1, for want of a component term. Reading it afterwards, the
+    property that would have made a human stop was not the component at all
+    -- it was "9.8" next to "code injection", a combination that has
+    repeatedly preceded fast, untargeted, server-side exploitation. This
+    category encodes that reading. It is keyed on the weakness rather than
+    on a curated component name, so it does not depend on anyone having
+    guessed in advance which product Microsoft would tag.
+
+    What it does NOT claim. The category is small by construction and makes
+    no attempt at completeness: an entry Microsoft tagged with a CWE outside
+    INJECTION_CWES and whose prose avoids the word will not appear here, and
+    a release can contain a dangerous injection flaw that this selection
+    misses. Measured over the five documents available at the time of
+    writing it returns two entries in total, which means its false-positive
+    behaviour is effectively untested -- it has not yet produced a positive
+    that could be judged wrong. Treat a hit as a reason to read the entry,
+    not as a verdict.
+
+    Operates on the report body, so pass-through entries -- Microsoft acting
+    as CNA for third-party open-source packages, which arrive in bulk at
+    high scores with no CWE and no impact -- are excluded upstream and never
+    reach this gate.
+    """
+    floor = GATES["injection_floor"]
+    return sorted(
+        [r for r in body
+         if r["base_score"] is not None and r["base_score"] >= floor
+         and (r["cwe_id"] in INJECTION_CWES
+              or INJECTION_TEXT_RE.search(_haystack(r)))],
         key=lambda r: (-(r["base_score"] or 0), r["component"] or ""))
 
 
@@ -2397,6 +2527,10 @@ CATEGORY_HEADS = (
     ("vm_escape", "Virtual Machine Escape"),
     ("signature", "Certificate, Key and Signature Validation"),
     ("credential", "Credential Leakage"),
+    # 4.1.2. Deliberately last: it is the newest and least proven of these
+    # categories, and placing it after Credential Leakage keeps the order of
+    # everything above it unchanged for anyone comparing month to month.
+    ("injection", "Code Injection at High Severity"),
 )
 
 # One line under each category heading saying what the category is. A reader
@@ -2413,6 +2547,8 @@ CATEGORY_BLURBS = {
     "signature": "In how certificates, keys or signatures are validated.",
     "credential": "Microsoft's record says credentials or tokens are what "
                   "leaks.",
+    "injection": "Attacker input the target itself then executes, at CVSS "
+                 "%s or above." % GATES["injection_floor"],
 }
 
 # Text the author has not yet supplied. Printed as an unmistakable marker
@@ -2541,6 +2677,136 @@ ATTRIBUTION = (
     "scripting materials created in good faith but resulting reports may "
     "contain important errors or omissions. GitHub repo: %s"
 )
+
+
+# ---------------------------------------------------------------------------
+# Special Alerts.
+#
+# A hand-written, deliberately temporary section that heads the initial
+# report. Everything else in these documents is derived mechanically from
+# the CVRF document; this is not, and it says so in its own last line.
+#
+# The purpose is the case the mechanical selections are worst at: a
+# vulnerability whose real danger is established outside Microsoft's data in
+# the hours or days after release -- by exploitation reports, a public
+# exploit, a KEV listing -- while the document itself still records the
+# entry as not exploited and not publicly disclosed, as Microsoft's December
+# 2026 document records CVE-2026-142748.
+#
+# Three rules govern an entry here, and they exist to stop this from
+# becoming a channel for the author's running commentary:
+#
+#  1. Each alert names ONE CVE and prints only when that CVE appears in the
+#     document being parsed. A reader running this script against January's
+#     document must not see December's alert. This is the whole reason the
+#     gate is keyed on the CVE rather than on a date.
+#  2. The text is hand-written and is NOT derived from the document, so it
+#     carries its own sources and its own date, and the reader is told that
+#     in the section itself.
+#  3. "(temporary)" is part of the heading on purpose. An alert should be
+#     removed in a later release once the event it describes is no longer
+#     news, and leaving one in place indefinitely would make the section
+#     stale in a way a reader cannot detect.
+#
+# Format note: the two framing rules are emitted by _special_alert_block,
+# not written into the text, so they match every other rule in the report.
+SPECIAL_ALERTS = (
+    {
+        "cve": "CVE-2026-142748",
+        "written": "Dec. 9, 2026",
+        "text": """\
+**Special Alert** (temporary):
+
+Dec. 09:
+
+Yesterday, Microsoft disclosed a great many vulnerabilities, including \
+CVE-2026-142748. This vuln, now called NemesIIS by many, affects both \
+Microsoft and non-Microsoft server apps that use IIS with ASP.NET runtime \
+compilation. It is now under active exploitation and exploit code is \
+public. More importantly, widespread exploitation of Microsoft servers with \
+IIS-powered sites facing the Internet could be imminent or, by the time you \
+read this, may have even already begun.
+
+CISA added it to the Known Exploited Vulnerabilities catalog on Dec. 9 with \
+a Dec. 12 federal remediation deadline.
+
+**SCOPE:** .NET Framework 3.5 and 4.6.2 through 4.8.1, on Windows 10, \
+Windows 11, and Windows Server 2016 through 2025 per Microsoft's own \
+December product list -- but researchers report the affected stack reaching \
+back to Windows Server 2012, which is no longer receiving updates. The \
+exposed attack surface is classic ASP.NET applications hosted under IIS. \
+ASP.NET Core and .NET 5 and later are not affected. (The defect is in the \
+runtime, not in your application, so install the update regardless of what \
+a given server hosts.)
+
+**ADDITIONALLY, RESEARCHERS REPORT THAT MICROSOFT EXCHANGE SERVER AND IIS \
+SERVERS RECEIVING TRAFFIC IN DEFAULT CONFIGURATIONS ARE AFFECTED -- A FRESH \
+INSTALL WITH IIS AND ASP.NET ENABLED AND THE DEFAULT WEBSITE UNTOUCHED WAS \
+EXPLOITABLE, AND ON EXCHANGE THE ATTACKER GETS SYSTEM. EXCHANGE \
+EMERGENCY/SPECIFIC MITIGATIONS DO NOT COVER THIS.**
+
+**ACTION:** Patch ASAP by applying the December 2026 .NET Framework update \
+on every server running IIS that faces the Internet, and restart. Consider \
+disconnecting Internet-facing servers that cannot be patched immediately. \
+For servers not directly accessible via the Internet, patch on an expedited \
+rather than immediate basis.
+
+For affected Internet-facing servers, strongly consider starting basic \
+investigation procedures even if no specific indications of compromise have \
+surfaced and even if professional responders are unavailable. Personnel \
+with basic administration skills can do much to look for signs of \
+compromise, as most attackers in typical widespread exploitation events use \
+tools and malware of low evasiveness. Monitor AV logs, EDR alerts, and \
+process logging indicators for unexpected children of `w3wp.exe`, \
+especially commonly abused scripting processes. Check ASP.NET temporary \
+compilation folders. Initiate the general procedures that admins often use \
+for conducting basic compromise assessment of Windows endpoints. (Look for \
+simple persistence mechanisms, etc.)
+
+**Note:** Version 4.1.1 of this skill/script unfortunately did not \
+highlight this important vulnerability in the Zero-Click Initial Entry \
+section of the initial report because Microsoft used a tag of ".NET \
+Framework" for the software affected by the vuln, and because the author \
+had previously chosen not to include ".NET" vulns in ZCIE because doing so \
+generated a large number of low-importance entries. The author did not \
+specifically consider allowing only ".NET Framework" vulnerabilities that \
+met the other criteria to qualify, which would have caught this vuln \
+without the garbage. This was an oversight.
+
+*Information in this section comes from outside the MSRC document and is \
+current as of Dec. 9, 2026. Microsoft advisory: \
+https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748 . UK \
+NCSC: \
+https://www.ncsc.gov.uk/news/active-exploitation-of-vulnerability-affecting-microsoft-net-framework-aspnet \
+. Canadian Centre for Cyber Security AL26-030: \
+https://www.cyber.gc.ca/en/alerts-advisories/al26-030-critical-vulnerability-impacting-microsoft-net-framework-aspnet-cve-2026-142748*\
+""",
+    },
+)
+
+
+def special_alerts(records):
+    """The alerts whose CVE appears in the document being parsed.
+
+    Keyed on the CVE rather than on a date so that running this script
+    against a later month's document cannot surface a stale alert.
+    """
+    present = {r["cve"] for r in records if r["cve"]}
+    return [a for a in SPECIAL_ALERTS if a["cve"] in present]
+
+
+def _special_alert_block(records):
+    """Render every applicable alert, each set off by its own rules."""
+    alerts = special_alerts(records)
+    if not alerts:
+        return []
+    L = []
+    for a in alerts:
+        L += _rule()
+        L.extend(a["text"].split("\n"))
+        L.append("")
+        L += _rule()
+    return L
 
 
 TYPE_LABEL = {
@@ -3222,6 +3488,13 @@ def _special_groups(rows, full):
         cred = credential_leakage(rows)
         if cred:
             groups["credential"] = cred
+        # Conditional for the same reason credential is: measured over the
+        # five documents available when this was added it is empty in three
+        # of them, and an always-present heading over an empty table trains
+        # the reader to skip the section in the months it has contents.
+        inj = code_injection_high(rows)
+        if inj:
+            groups["injection"] = inj
         return groups
     return {
         "zero_click": zero_click_entry(rows),
@@ -3239,6 +3512,11 @@ def render_initial(out):
     ed_groups = _special_groups(exploited_disclosed_rows(out["records"]),
                                 full=False)
     L = []
+    # Heads the report, above even the provenance sentence: the whole point
+    # of an alert is that a reader who stops after the first screen has
+    # still seen it. Empty for any document whose records do not include an
+    # alert's CVE, which is every document but the one it was written for.
+    L += _special_alert_block(out["records"])
     L.append("This is a report on Microsoft's security vulnerability "
              "advisories for the month of %s. These advisories were "
              "contained in an XML dataset downloaded from Microsoft servers. "
@@ -3717,15 +3995,22 @@ def render_full(out):
     L.append(PATCHING_NOTE)
     L.append("")
     L.append("Nothing in these lists is reported by Microsoft as exploited "
-             "or disclosed; those are covered above. These lists use wider "
-             "criteria than the initial report's: no score floor and no "
-             "severity restriction, and none of the further conditions the "
-             "initial report applies -- a high confidentiality and "
-             "integrity impact, and the exclusion of memory-safety entries "
-             "Microsoft rates high attack complexity. Every condition the "
-             "initial report adds is a restriction, so each list here "
-             "contains everything the initial report's matching list "
-             "contains, and usually more.")
+             "or disclosed; those are covered above. The lists that have a "
+             "counterpart in the initial report use wider criteria than it "
+             "does: no score floor and no severity restriction, and none of "
+             "the further conditions the initial report applies -- a high "
+             "confidentiality and integrity impact, and the exclusion of "
+             "memory-safety entries Microsoft rates high attack complexity. "
+             "Every condition the initial report adds is a restriction, so "
+             "each of those lists contains everything the initial report's "
+             "matching list contains, and usually more. The categories here "
+             "that have no counterpart in the initial report are not "
+             "described by that statement at all -- Certificate, Key and "
+             "Signature Validation; Credential Leakage; and Code Injection "
+             "at High Severity, which applies a score floor of CVSS %s of "
+             "its own. The last two print only when they have contents, so "
+             "a month may show neither."
+             % GATES["injection_floor"])
     # Without this blank line CommonMark joins the sentence above to the
     # first category heading below it, and the heading disappears into the
     # paragraph. special_note_block omits its own leading blank because each
@@ -4228,8 +4513,10 @@ entries Microsoft rates high attack complexity. Every condition the initial
 report adds is a restriction, so each list here contains everything the
 initial report's matching list contains, and this section is never the
 shorter of the two. It is not always the longer: VM escape has one
-definition in both documents and its list is identical every month. Two
-further categories appear here and not in the initial report:
+definition in both documents and its list is identical every month. Three
+further categories appear here and not in the initial report, and the
+wider-criteria statement above does not describe them -- the last of the
+three applies a score floor of its own:
 
 *Certificate, key and signature validation.* Three groups, each pairing a
 verb set with a subject set within %(sigwin)d characters, in either order,
@@ -4256,6 +4543,54 @@ whose "what type of information could be disclosed" FAQ answer names
 credentials, passwords, hashes, NTLM, tokens, secrets, private keys or
 tickets. The judgement is Microsoft's own answer to its own question, not an
 inference from the vector. The section prints only when non-empty.
+
+*Code injection at high severity.* New in 4.1.2. A union of two arms, either
+of which qualifies an entry, with a score floor of CVSS %(inj)s applied to
+both. The first arm is textual: the word "injection" appears in the title,
+the description or any FAQ answer, matched on letter boundaries so that no
+compound word can trip it. The second arm is the weakness: the CWE is one of
+CWE-77 command injection, CWE-78 OS command injection, CWE-88 argument
+injection, CWE-94 code injection, CWE-95 eval injection, CWE-917 expression
+language injection, or CWE-1336 template engine injection. Either arm alone
+is loose, which is what the score floor is for. The section prints only when
+non-empty, and over the five documents available when it was written it was
+empty in three of them.
+
+Two arms rather than one because the two failure modes are different. The
+CWE field is the part of Microsoft's data most often reassigned in a later
+revision of the same document, so an entry can be injection in its prose and
+something else in its classification; equally, a record can carry the CWE
+and describe itself in a single templated sentence that never uses the word.
+
+What unites the listed weaknesses is that attacker input becomes something
+the target itself then executes -- source compiled at runtime, a command
+handed to a shell, an expression evaluated, a template rendered. That is the
+class historically most often turned into fast, untargeted, server-side
+exploitation, and where one successful request tends to be full code
+execution rather than a step toward it.
+
+Three near neighbours are deliberately excluded from the CWE arm: CWE-89 SQL
+injection, which is injection into a query language rather than into
+executed code and which Microsoft assigns in volume to SQL Server privilege
+escalations; CWE-79 cross-site scripting, which executes in a visitor's
+browser rather than on the server; and CWE-502 deserialization of untrusted
+data together with CWE-74, the injection pillar, both adjacent but broad
+enough to pull in most of a month's SharePoint volume. The textual arm still
+catches any entry in those classes whose own record calls it injection.
+
+This category exists because of a specific miss. CVE-2026-142748 was a 9.8
+unauthenticated code injection in the ASP.NET runtime compilation pipeline
+that satisfied every numeric condition of the zero-click gate and reached
+neither zero-click arm in 4.1.1, because Microsoft tagged the component
+".NET Framework" and no curated list carried that term. Read afterwards, the
+property that would have made a human stop was not the component: it was a
+9.8 beside the words code injection. The category is keyed on the weakness
+rather than on a component name so that it does not depend on anyone having
+guessed in advance which product Microsoft would tag. It is also, for that
+reason, only as good as Microsoft's CWE field and its own prose -- it trades
+one single point of failure for a different one rather than removing the
+class of failure, and it should not be read as a promise that every
+dangerous injection flaw in a release will appear here.
 
 **Other Vulnerabilities That May Warrant Particular Attention.** Attack
 vector Network, CVSS %(attn)s or above, and of a general vulnerability type.
@@ -4400,7 +4735,13 @@ separate tags.
   tag does not distinguish an Internet-facing proxy role from an internal
   server, so assuming internal-only would be wrong much of the time. AD CS
   is deliberately not on it: internal PKI belongs to the identity selection
-  alone.
+  alone. In 4.1.2 it gained ".NET Framework" and "ASP.NET", after
+  CVE-2026-142748 -- an unauthenticated code-injection RCE under IIS -- met
+  every numeric condition of the zero-click gate and was excluded only
+  because Microsoft tagged it ".NET Framework". The bare term ".NET" was
+  considered and rejected: it admits a volume of low-importance entries,
+  which is why the family was absent in the first place. The specific
+  framework tags do not.
 * The **identity-components list** drives the identity selection. It
   deliberately includes the internal-by-design services the edge list
   excludes, because what matters there is what an attacker gets rather than
@@ -4566,6 +4907,7 @@ errors or omissions. GitHub repo: %(repo)s
     "cmin": GATES["poolb_component_min"],
     "bucketmax": GATES["bucket_name_max"],
     "sigwin": GATES["signature_window"],
+    "inj": GATES["injection_floor"],
     "nmem": len(MEMORY_SAFETY_CWES),
     "ncon": len(CONCURRENCY_CWES),
     "note_placeholder": (

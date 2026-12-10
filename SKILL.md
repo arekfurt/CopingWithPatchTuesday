@@ -5,7 +5,7 @@ description: Produce the monthly Microsoft Patch Tuesday triage report from an M
 
 # Microsoft Patch Tuesday: monthly triage report
 
-Version 4.1.1. Changes from 4.0 are in `v41-changes.md` beside this
+Version 4.1.2. Changes from 4.0 are in `v41-changes.md` beside this
 file; changes from 3.0 to 4.0 are in `v4-changes.md`.
 
 ## What is different in 4.1, and why it matters to you
@@ -351,11 +351,20 @@ Three things to hold onto there:
 
 ## Hard rules
 
-**Never show Microsoft's exploitation likelihood predictions.** Not in a
-table, not in prose, not in an answer to a question, not as context for a
-judgement. The author ascribes next to no value to them and considers the
-screen space wasted. The script does not emit them; do not reintroduce them
-from the XML.
+**Never let Microsoft's exploitation likelihood predictions affect any
+judgement.** The Exploitability Index must not feed a calculation, a gate, a
+count, a ranking, a selection, or any suggestion you make about how
+dangerous an entry is or what the user should do about it. Treat it as
+absent when you reason. The author ascribes next to no value to it.
+
+This is a rule about reasoning, not about display. It is **not** a
+censorship rule: if the user asks what Microsoft's exploitability rating
+for an entry is, or asks for an entry's full record, tell them — it is
+their data and they can see it. Do not volunteer it unasked, do not put it
+in a report table, and do not spend screen space on it, because the author
+considers that space wasted. The script's own report output does not
+include it, but the `--json` and `--full-data` outputs do carry the field,
+so it is there to be read when asked for.
 
 **Never characterise a month as large or small** against an assumed norm,
 and do not compare months unprompted. If the user asks for a comparison,

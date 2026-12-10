@@ -632,6 +632,130 @@ else:
     skipped(1, "dead-term census against a real document -- %s not present"
                % _dead_doc)
 
+# ---------------------------------------------------------------------------
+# 4.1.2: the two new edge terms, the code-injection category, and the
+# Special Alert gate.
+#
+# The edge-term checks exist because of a specific past failure: a curated
+# term truncated mid-word ("Key Distribution Cent") matched nothing, and the
+# suite stayed green because nothing tested the target. Here both new terms
+# are asserted against the component tags they are meant to catch AND
+# against the tags they must not, so a later "simplification" of ".NET
+# Framework" down to ".NET" fails the suite instead of quietly admitting a
+# month's worth of low-importance entries.
+# ---------------------------------------------------------------------------
+
+INJCWE = ("CWE-94", "Improper Control of Generation of Code ('Code "
+                    "Injection')")
+
+ok(".NET Framework tag is edge-exposed", P.edge_exposed(".NET Framework"))
+ok("ASP.NET Core tag is edge-exposed", P.edge_exposed("ASP.NET Core"))
+ok("bare .NET is NOT edge-exposed", not P.edge_exposed(".NET"),
+   "the bare family term was considered and rejected; it admits volume")
+ok(".NET and Visual Studio is NOT edge-exposed",
+   not P.edge_exposed(".NET and Visual Studio"),
+   "the combined family tag must not reach the zero-click gate")
+ok("both 4.1.2 edge terms are on the list verbatim",
+   ".NET Framework" in P.EDGE_EXPOSURE and "ASP.NET" in P.EDGE_EXPOSURE)
+
+# The NemesIIS shape: 9.8, AV:N, PR:N, UI:N, RCE, on a .NET Framework tag.
+_, _nem_body, _ = one(title=".NET Framework Remote Code Execution "
+                            "Vulnerability",
+                      score=9.8, cwe=INJCWE)
+ok("the NemesIIS shape reaches the narrow zero-click gate",
+   len(P.zero_click_entry(_nem_body)) == 1,
+   "this is the 4.1.1 miss the two terms were added for")
+_, _noedge_body, _ = one(title="Microsoft Office Visio Remote Code Execution "
+                               "Vulnerability",
+                         score=9.8, cwe=INJCWE)
+ok("the same shape off the edge list does not reach it",
+   len(P.zero_click_entry(_noedge_body)) == 0,
+   "edge exposure must still be doing work")
+
+ok("INJECTION_CWES holds exactly the seven intended members",
+   P.INJECTION_CWES == {"CWE-77", "CWE-78", "CWE-88", "CWE-94", "CWE-95",
+                        "CWE-917", "CWE-1336"},
+   repr(sorted(P.INJECTION_CWES)))
+ok("INJECTION_CWES excludes the four deliberate near neighbours",
+   not (P.INJECTION_CWES & {"CWE-89", "CWE-79", "CWE-502", "CWE-74"}),
+   "SQL injection, XSS, deserialization and the injection pillar are out "
+   "on purpose")
+
+ok("injection text arm matches the word",
+   bool(P.INJECTION_TEXT_RE.search("a code injection flaw"))
+   and bool(P.INJECTION_TEXT_RE.search("Injection of untrusted input")))
+ok("injection text arm is boundary-anchored",
+   not P.INJECTION_TEXT_RE.search("multiple injections")
+   and not P.INJECTION_TEXT_RE.search("reinjection"),
+   "an unbounded substring would match compounds")
+
+_, _inj_hi, _ = one(title="Contoso Widget Remote Code Execution "
+                          "Vulnerability", score=9.0, cwe=INJCWE)
+ok("code_injection_high selects an injection CWE at the floor",
+   len(P.code_injection_high(_inj_hi)) == 1)
+_, _inj_lo, _ = one(title="Contoso Widget Remote Code Execution "
+                          "Vulnerability", score=8.9, cwe=INJCWE)
+ok("code_injection_high rejects an injection CWE below the floor",
+   len(P.code_injection_high(_inj_lo)) == 0,
+   "the floor is what keeps this category readable")
+_, _inj_text, _ = one(title="Contoso Widget Remote Code Execution "
+                           "Vulnerability",
+                      score=9.8, cwe=LOGICWE,
+                      faqs=("The flaw is a code injection in the template "
+                            "handler.",))
+ok("code_injection_high selects via the text arm alone",
+   len(P.code_injection_high(_inj_text)) == 1,
+   "an entry can be injection in prose and something else in its CWE")
+_, _inj_none, _ = one(title="Contoso Widget Remote Code Execution "
+                            "Vulnerability", score=9.8, cwe=LOGICWE)
+ok("code_injection_high rejects a high score with neither arm",
+   len(P.code_injection_high(_inj_none)) == 0)
+_noscore = [dict(_inj_none[0], base_score=None)] if _inj_none else []
+try:
+    _n_none = len(P.code_injection_high(_noscore))
+    ok("code_injection_high tolerates a missing base score", _n_none == 0)
+except Exception as _e:                                    # noqa: BLE001
+    ok("code_injection_high tolerates a missing base score", False, repr(_e))
+
+ok("full groups carry the injection category when non-empty",
+   "injection" in P._special_groups(_inj_hi, full=True))
+ok("full groups omit the injection category when empty",
+   "injection" not in P._special_groups(_inj_none, full=True),
+   "an always-present empty heading trains the reader to skip it")
+ok("initial groups never carry the injection category",
+   "injection" not in P._special_groups(_inj_hi, full=False),
+   "4.1.2 adds this to the Deep Dive only")
+ok("the injection category has a heading and a blurb",
+   any(k == "injection" for k, _ in P.CATEGORY_HEADS)
+   and P.CATEGORY_BLURBS.get("injection"))
+
+# Special Alerts. The gate is keyed on the CVE appearing in the document, so
+# that running a later month cannot surface a stale alert.
+_alert_cves = [a["cve"] for a in P.SPECIAL_ALERTS]
+ok("every special alert is keyed on a well-formed CVE id",
+   all(re.match(r"^CVE-\d{4}-\d{4,}$", c) for c in _alert_cves),
+   repr(_alert_cves))
+ok("every special alert names its own CVE in its text",
+   all(a["cve"] in a["text"] for a in P.SPECIAL_ALERTS))
+ok("special alert text names w3wp.exe and never w3cp.exe",
+   all("w3cp.exe" not in a["text"] for a in P.SPECIAL_ALERTS),
+   "w3cp.exe is a typo for the IIS worker process and would be followed "
+   "literally")
+if _alert_cves:
+    _fake = [{"cve": _alert_cves[0]}]
+    ok("an alert fires when its CVE is in the document",
+       len(P.special_alerts(_fake)) == 1)
+    ok("an alert renders rules around itself when it fires",
+       P._special_alert_block(_fake)[0] == "---")
+else:
+    skipped(2, "alert-fires checks -- no special alerts are defined")
+ok("no alert fires on a document without its CVE",
+   P.special_alerts([{"cve": "CVE-1999-0001"}]) == []
+   and P._special_alert_block([{"cve": "CVE-1999-0001"}]) == [],
+   "January must not print December's alert")
+ok("no alert fires on a document with no CVEs at all",
+   P.special_alerts([{"cve": None}]) == [])
+
 for r in RESULTS:
     print(r)
 bad = sum(1 for r in RESULTS if r.startswith("FAIL"))
