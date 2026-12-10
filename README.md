@@ -1,5 +1,33 @@
 # Coping With Patch Tuesday
 
+Version 4.1.2 — Released: December 09, 2026 
+
+NEMESIIS--- Added a special message regarding the NemesIIS vulnerability along with Zero Click Initial Entry detection for it in the initial report (4.1.1. did not include the Microsoft ".Net Framework" tag in the list of components that can trigger an ZCIE entry.) along with a new and more general category in the Deep Dive report that looks for very high severity vulns with "injection" anywhere in the record. Also made some very minor misc. fixes that were already slated for 4.1.2.
+
+The message:
+
+
+Special Alert (temporary):
+
+Dec. 09:
+
+Yesterday, Microsoft disclosed a great many vulnerabilities, including CVE-2026-142748. This vuln, now called NemesIIS by many, affects both Microsoft and non-Microsoft server apps that use IIS with ASP.NET runtime compilation. It is now under active exploitation and exploit code is public. More importantly, widespread exploitation of Microsoft servers with IIS-powered sites facing the Internet could be imminent or, by the time you read this, may have even already begun.
+
+CISA added it to the Known Exploited Vulnerabilities catalog on Dec. 9 with a Dec. 12 federal remediation deadline.
+
+SCOPE: .NET Framework 3.5 and 4.6.2 through 4.8.1, on Windows 10, Windows 11, and Windows Server 2016 through 2025 per Microsoft's own December product list -- but researchers report the affected stack reaching back to Windows Server 2012, which is no longer receiving updates. The exposed attack surface is classic ASP.NET applications hosted under IIS. ASP.NET Core and .NET 5 and later are not affected. (The defect is in the runtime, not in your application, so install the update regardless of what a given server hosts.)
+
+ADDITIONALLY, RESEARCHERS REPORT THAT MICROSOFT EXCHANGE SERVER AND IIS SERVERS RECEIVING TRAFFIC IN DEFAULT CONFIGURATIONS ARE AFFECTED -- A FRESH INSTALL WITH IIS AND ASP.NET ENABLED AND THE DEFAULT WEBSITE UNTOUCHED WAS EXPLOITABLE, AND ON EXCHANGE THE ATTACKER GETS SYSTEM. EXCHANGE EMERGENCY/SPECIFIC MITIGATIONS DO NOT COVER THIS.
+
+ACTION: Patch ASAP by applying the December 2026 .NET Framework update on every server running IIS that faces the Internet, and restart. Consider disconnecting Internet-facing servers that cannot be patched immediately. For servers not directly accessible via the Internet, patch on an expedited rather than immediate basis.
+
+For affected Internet-facing servers, strongly consider starting basic investigation procedures even if no specific indications of compromise have surfaced and even if professional responders are unavailable. Personnel with basic administration skills can do much to look for signs of compromise, as most attackers in typical widespread exploitation events use tools and malware of low evasiveness. Monitor AV logs, EDR alerts, and process logging indicators for unexpected children of w3wp.exe, especially commonly abused scripting processes. Check ASP.NET temporary compilation folders. Initiate the general procedures that admins often use for conducting basic compromise assessment of Windows endpoints. (Look for simple persistence mechanisms, etc.)
+
+Note: Version 4.1.1 of this skill/script unfortunately did not highlight this important vulnerability in the Zero-Click Initial Entry section of the initial report because Microsoft used a tag of ".NET Framework" for the software affected by the vuln, and because the author had previously chosen not to include ".NET" vulns in ZCIE because doing so generated a large number of low-importance entries. The author did not specifically consider allowing only ".NET Framework" vulnerabilities that met the other criteria to qualify, which would have caught this vuln without the garbage. This was an oversight.
+
+
+_______________________________________________________________________
+
 Version 4.1.1 — Released: December 08, 2026
 
 
